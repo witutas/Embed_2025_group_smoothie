@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Farm Dashboard</title>
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        /* --- CORE SETUP --- */
+        :root {
+            --primary-color: #00b894;
+            --glass-bg: rgba(255, 255, 255, 0.75);
+            --glass-border: rgba(255, 255, 255, 0.6);
+            --glass-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.1);
+            --text-main: #2d3436;
+        }
+
+        body {
+            margin: 0; padding: 0; 
+            font-family: 'Prompt', sans-serif;
+            
+            /* พื้นหลัง */
+            background-image: url('1.png'); 
+            background-color: #f0f2f5;
+            background-size: cover; 
+            background-position: center;
+            background-attachment: fixed; 
+            min-height: 100vh;
+            
+            display: flex; flex-direction: column;
+        }
+
+        /* --- NAVBAR (ปรับใหม่: ลบเมนู จัดกึ่งกลาง) --- */
+        nav {
+            display: flex; 
+            justify-content: center; /* จัดกึ่งกลาง */
+            align-items: center;
+            padding: 15px 20px; 
+            background: rgba(255, 255, 255, 0.9);
+            backdrop-filter: blur(10px); 
+            box-shadow: 0 4px 20px rgba(0,0,0,0.05);
+            position: sticky; top: 0; z-index: 100;
+        }
+        
+        .nav-content {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .logo img { 
+            height: 60px; /* ใหญ่ขึ้นเล็กน้อย */
+            width: 60px; 
+            object-fit: cover;
+            border-radius: 50%; 
+            border: 3px solid var(--primary-color);
+            box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+        }
+
+        .nav-title {
+            font-size: 24px;
+            font-weight: 700;
+            color: #2d3436;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+        }
+
+        .main-content { 
+            flex-grow: 1; 
+            display: flex; 
+            flex-direction: column; 
+            align-items: center; 
+            padding: 40px 20px; 
+        }
+        
+        /* --- SENSOR GRID --- */
+        .status-container { 
+            display: grid; 
+            grid-template-columns: repeat(4, 1fr); 
+            gap: 25px; 
+            width: 100%; 
+            max-width: 1100px; 
+            margin-bottom: 40px; 
+        }
+
+        /* --- GLASS CARD DESIGN --- */
+        .glass-card { 
+            background: linear-gradient(135deg, rgba(255,255,255,0.9), rgba(255,255,255,0.6));
+            backdrop-filter: blur(20px); 
+            -webkit-backdrop-filter: blur(20px); 
+            border-radius: 24px; 
+            padding: 30px 20px; 
+            text-align: center; 
+            box-shadow: var(--glass-shadow); 
+            border: 1px solid var(--glass-border); 
+            transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275); 
+            position: relative;
+            overflow: hidden;
+        }
+
+        .glass-card::before {
+            content: '';
+            position: absolute; top: 0; left: 0; width: 100%; height: 5px;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.8), transparent);
+        }
+
+        .glass-card:hover { 
+            transform: translateY(-8px); 
+            box-shadow: 0 15px 35px rgba(0,0,0,0.15); 
+            border-color: #fff;
+        }
+
+        /* Icons with background circle */
+        .icon-wrapper {
+            display: inline-flex;
+            justify-content: center;
+            align-items: center;
+            width: 70px; height: 70px;
+            border-radius: 50%;
+            margin-bottom: 15px;
+            background: #fff;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.05);
+        }
+        .glass-card i { font-size: 32px; }
+
+        .icon-water { color: #0984e3; } 
+        .icon-sun { color: #f1c40f; } 
+        .icon-temp { color: #d63031; } 
+        .icon-soil { color: #795548; } 
+        .icon-rain { color: #6c5ce7; } 
+        .icon-uv { color: #e17055; } 
+        .icon-alert { color: #e67e22; }
+
+        .label { 
+            font-size: 16px; 
+            color: #636e72; 
+            font-weight: 500;
+            margin-bottom: 8px; 
+        }
+        .value { 
+            font-size: 28px; 
+            font-weight: 700; 
+            color: var(--text-main); 
+            text-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        
+        .status-bad { color: #c0392b; animation: blink 1.5s infinite; }
+        .status-good { color: #00b894; }
+        @keyframes blink { 0% { opacity: 1; } 50% { opacity: 0.6; } 100% { opacity: 1; } }
+
+        /* --- CONTROLS --- */
+        .control-zone { 
+            display: flex; justify-content: center; width: 100%; 
+            margin-bottom: 50px;
+        }
+        .ctrl-btn { 
+            border: none; 
+            padding: 22px 60px; 
+            font-size: 22px; 
+            font-family: 'Prompt', sans-serif; 
+            border-radius: 60px; 
+            cursor: pointer; 
+            color: white; 
+            display: flex; 
+            align-items: center; 
+            gap: 15px; 
+            font-weight: 600; 
+            transition: all 0.3s ease; 
+            box-shadow: 0 10px 25px rgba(41, 128, 185, 0.4); 
+            position: relative;
+            overflow: hidden;
+        }
+        
+        /* Water Button Gradient */
+        .btn-water { 
+            background: linear-gradient(135deg, #0984e3, #74b9ff); 
+        }
+        .btn-water:hover { 
+            transform: scale(1.05); 
+            box-shadow: 0 15px 35px rgba(41, 128, 185, 0.5);
+        }
+        .btn-water:active { transform: scale(0.98); }
+
+        /* --- CHARTS --- */
+        .chart-header {
+            width: 100%; max-width: 1100px;
+            font-size: 22px; font-weight: 600; color: #2d3436;
+            margin-bottom: 20px; 
+            display: flex; align-items: center; gap: 10px;
+        }
+        .chart-header::before {
+            content: ''; display: block; width: 6px; height: 30px;
+            background: var(--primary-color); border-radius: 4px;
+        }
+
+        .chart-container {
+            width: 100%;
+            max-width: 1100px;
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 25px;
+        }
+        
+        .chart-card {
+            background: #fff;
+            border-radius: 20px;
+            padding: 15px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.05);
+            overflow: hidden;
+            height: 280px; 
+            border: 1px solid rgba(0,0,0,0.05);
+            transition: transform 0.3s;
+        }
+        .chart-card:hover { transform: translateY(-3px); }
+
+        .chart-card iframe {
+            width: 100% !important;
+            height: 100% !important;
+            border: none; 
+            border-radius: 10px;
+        }
+
+        /* Responsive */
+        @media (max-width: 1024px) { .status-container { grid-template-columns: repeat(3, 1fr); } }
+        @media (max-width: 768px) { 
+            .status-container { grid-template-columns: repeat(2, 1fr); } 
+            .chart-container { grid-template-columns: 1fr; }
+            .ctrl-btn { width: 100%; justify-content: center; }
+            .nav-title { font-size: 18px; }
+            .logo img { height: 45px; width: 45px; }
+        }
+    </style>
+</head>
+<body>
+
+    <nav>
+        <div class="nav-content">
+            <div class="logo">
+                <img src="2.jpeg" alt="Smart Farm Logo">
+            </div>
+            <div class="nav-title">Smart Farm Dashboard</div>
+        </div>
+    </nav>
+
+    <div class="main-content">
+        <div class="status-container">
+            <div class="glass-card">
+                <div class="icon-wrapper"><i class="fas fa-wind icon-water"></i></div>
+                <div class="label">ความชื้นอากาศ</div>
+                <div class="value" id="hum-val">--%</div> 
+            </div>
+            <div class="glass-card">
+                <div class="icon-wrapper"><i class="fas fa-thermometer-half icon-temp"></i></div>
+                <div class="label">อุณหภูมิ</div>
+                <div class="value" id="temp-val">--°C</div>
+            </div>
+            <div class="glass-card">
+                <div class="icon-wrapper"><i class="fas fa-sun icon-sun"></i></div>
+                <div class="label">ความเข้มแสง</div>
+                <div class="value" id="light-val">-- Lux</div>
+            </div>
+            <div class="glass-card">
+                <div class="icon-wrapper"><i class="fas fa-seedling icon-soil"></i></div>
+                <div class="label">ความชื้นในดิน</div>
+                <div class="value" id="soil-val">--</div>
+            </div>
+            <div class="glass-card">
+                <div class="icon-wrapper"><i class="fas fa-cloud-showers-heavy icon-rain"></i></div>
+                <div class="label">เซนเซอร์น้ำฝน</div>
+                <div class="value" id="rain-val">--</div>
+            </div>
+            <div class="glass-card">
+                <div class="icon-wrapper"><i class="fas fa-glasses icon-uv"></i></div>
+                <div class="label">ดัชนี UV</div>
+                <div class="value" id="uv-val">--</div>
+            </div>
+            <div class="glass-card" style="grid-column: span 2;"> 
+                <div class="icon-wrapper"><i class="fas fa-server icon-alert"></i></div>
+                <div class="label">สถานะระบบ</div>
+                <div class="value status-good" id="sys-status">ปกติ</div>
+            </div>
+        </div>
+
+        <div class="control-zone">
+            <button class="ctrl-btn btn-water" id="btn-water">
+                <i class="fas fa-shower"></i> สั่งรดน้ำ (Manual)
+            </button>
+        </div>
+
+        <div class="chart-header">
+            <i class="fas fa-chart-line"></i> สถิติย้อนหลัง (ThingSpeak)
+        </div>
+        
+        <div class="chart-container">
+            <div class="chart-card">
+                 <iframe src="https://thingspeak.com/channels/3183182/charts/1?bgcolor=%23ffffff&color=%23795548&dynamic=true&results=60&type=line&update=15&title=Soil%20Moisture"></iframe>
+            </div>
+            <div class="chart-card">
+                 <iframe src="https://thingspeak.com/channels/3183182/charts/4?bgcolor=%23ffffff&color=%23d62020&dynamic=true&results=60&type=line&update=15&title=Temperature"></iframe>
+            </div>
+            <div class="chart-card">
+                <iframe src="https://thingspeak.com/channels/3183182/charts/6?bgcolor=%23ffffff&color=%233498db&dynamic=true&results=60&type=line&update=15&title=Humidity"></iframe>
+           </div>
+           <div class="chart-card">
+                <iframe src="https://thingspeak.com/channels/3183182/charts/2?bgcolor=%23ffffff&color=%239b59b6&dynamic=true&results=60&type=line&update=15&title=Rain%20Sensor"></iframe>
+           </div>
+           <div class="chart-card">
+                <iframe src="https://thingspeak.com/channels/3183182/charts/5?bgcolor=%23ffffff&color=%23f39c12&dynamic=true&results=60&type=line&update=15&title=Light%20Intensity"></iframe>
+           </div>
+           <div class="chart-card">
+                <iframe src="https://thingspeak.com/channels/3183182/charts/3?bgcolor=%23ffffff&color=%23e67e22&dynamic=true&results=60&type=line&update=15&title=UV%20Index"></iframe>
+           </div>
+        </div>
+        <br><br>
+
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getDatabase, ref, onValue, set } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyC-twA4LXnzUE4MORA7_1jpWh1gncOUaWs",
+            authDomain: "smartfarm-aa520.firebaseapp.com",
+            databaseURL: "https://smartfarm-aa520-default-rtdb.asia-southeast1.firebasedatabase.app",
+            projectId: "smartfarm-aa520",
+            storageBucket: "smartfarm-aa520.firebasestorage.app",
+            messagingSenderId: "364665339206",
+            appId: "1:364665339206:web:00d16c110cfa4d9d363947",
+            measurementId: "G-G2N01RLGQX"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getDatabase(app);
+
+        // UI References
+        const humVal = document.getElementById('hum-val');
+        const tempVal = document.getElementById('temp-val');
+        const lightVal = document.getElementById('light-val');
+        const soilVal = document.getElementById('soil-val');
+        const rainVal = document.getElementById('rain-val');
+        const uvVal = document.getElementById('uv-val');
+        const sysStatus = document.getElementById('sys-status');
+        const btnWater = document.getElementById('btn-water');
+
+        let pumpOn = false;
+
+        const dbRef = ref(db, 'farm/latest');
+
+        // อ่านค่า Realtime
+        onValue(dbRef, (snapshot) => {
+            const data = snapshot.val();
+            
+            if (data) {
+                humVal.innerText = (data.hum !== undefined ? data.hum : '--') + "%";
+                tempVal.innerText = (data.temp !== undefined ? data.temp : '--') + "°C";
+                lightVal.innerText = (data.light !== undefined ? data.light : '--') + " Lux";
+                soilVal.innerText = (data.soil !== undefined ? data.soil : '--');
+                rainVal.innerText = (data.rain !== undefined ? data.rain : '--');
+                uvVal.innerText = (data.uv !== undefined ? data.uv : '--');
+
+                if (data.alertOn === true) {
+                    sysStatus.innerText = "แจ้งเตือน!";
+                    sysStatus.className = "value status-bad";
+                } else {
+                    sysStatus.innerText = "ปกติ";
+                    sysStatus.className = "value status-good";
+                }
+
+                pumpOn = data.pumpOn || false;
+                updateButtonUI(btnWater, pumpOn);
+            }
+        });
+
+        // ปุ่มกด (Write)
+        btnWater.addEventListener('click', () => {
+            const newStatus = !pumpOn;
+            set(ref(db, 'farm/latest/pumpOn'), newStatus);
+        });
+
+        function updateButtonUI(btn, state) {
+            if (state) {
+                btn.style.background = "linear-gradient(135deg, #e74c3c, #c0392b)"; 
+                btn.style.boxShadow = "0 10px 25px rgba(231, 76, 60, 0.4)";
+                btn.innerHTML = `<i class="fas fa-power-off"></i> หยุดรดน้ำ`;
+            } else {
+                btn.style.background = "linear-gradient(135deg, #0984e3, #74b9ff)"; 
+                btn.style.boxShadow = "0 10px 25px rgba(41, 128, 185, 0.4)";
+                btn.innerHTML = `<i class="fas fa-shower"></i> สั่งรดน้ำ (Manual)`;
+            }
+        }
+    </script>
+</body>
+</html>

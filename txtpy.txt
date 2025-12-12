@@ -1,0 +1,256 @@
+import firebase_admin
+from firebase_admin import credentials, db, storage
+from ultralytics import YOLO
+import requests
+import json
+import time
+import datetime
+import os
+
+# ================= โซนตั้งค่า (CONFIG) =================
+
+# 1. Firebase Setup
+FIREBASE_KEY_PATH = "serviceAccountKey.json" 
+FIREBASE_DB_URL = "https://smartfarm-aa520-default-rtdb.asia-southeast1.firebasedatabase.app/"
+FIREBASE_STORAGE_BUCKET = "smartfarm-aa520.firebasestorage.app"
+
+# 2. LINE Messaging API
+LINE_ACCESS_TOKEN = "8koZkpLowvlL5AvlKhBp8xlBN0tSgvakKz/LuWTe6dq+UwBVWkaLLSXADsOzeZGM6XRrC+XLfLQ2aG1g6QSqllRvUHLB/0lLOtYuJBD2ka5EDagM9gxNi/NF9FHtffUpl5sc6RzWQ6hy2ijNDHWxAQdB04t89/1O/w1cDnyilFU="
+LINE_USER_ID = "U1f6cca53f771472ce1619211638d207a"
+
+# 3. ThingSpeak API
+THINGSPEAK_API_KEY = "G9RVN524VC9BM084"
+
+# 4. Thresholds (ค่าวิกฤต)
+SOIL_DRY_THRESHOLD = 2600   # ดินแห้ง
+RAIN_WET_THRESHOLD = 1500   # ฝนตก
+UV_HIGH_THRESHOLD = 2000    # UV สูง
+TEMP_HIGH_THRESHOLD = 35.0  # ร้อนจัด
+TEMP_LOW_THRESHOLD = 10.0   # หนาวจัด
+HUM_LOW_THRESHOLD = 40.0    # ความชื้นต่ำ (อากาศแห้ง) -> เพิ่มใหม่
+
+# 5. Timing
+ALERT_DELAY = 300        # แจ้งเตือน LINE ทุก 5 นาที
+THINGSPEAK_DELAY = 16    # ส่ง ThingSpeak ทุก 16 วินาที
+DATA_CHECK_INTERVAL = 2  # เช็คข้อมูลทุก 2 วินาที
+
+# 6. AI Model
+AI_ENABLED = True 
+if AI_ENABLED:
+    try:
+        model = YOLO('best.pt')
+        print("✅ YOLO Model Loaded")
+    except Exception as e:
+        print(f"❌ YOLO Load Error: {e}")
+        AI_ENABLED = False
+
+# ======================================================
+
+def init_firebase():
+    try:
+        if not firebase_admin._apps:
+            if not os.path.exists(FIREBASE_KEY_PATH):
+                print(f"❌ Error: {FIREBASE_KEY_PATH} not found!")
+                exit(1)
+            
+            cred = credentials.Certificate(FIREBASE_KEY_PATH)
+            firebase_admin.initialize_app(cred, {
+                'databaseURL': FIREBASE_DB_URL,
+                'storageBucket': FIREBASE_STORAGE_BUCKET
+            })
+            print("✅ Firebase Initialized")
+    except Exception as e:
+        print(f"❌ Firebase Init Error: {e}")
+        exit(1)
+
+init_firebase()
+
+last_alert_time = 0
+last_thingspeak_time = 0
+previous_alert_state = False 
+
+def send_line_push(message, image_url=None):
+    url = 'https://api.line.me/v2/bot/message/push'
+    headers = {
+        'Content-Type': 'application/json',
+        'Authorization': f'Bearer {LINE_ACCESS_TOKEN}'
+    }
+    messages = [{"type": "text", "text": message}]
+    if image_url:
+        messages.append({
+            "type": "image",
+            "originalContentUrl": image_url,
+            "previewImageUrl": image_url
+        })
+    payload = {"to": LINE_USER_ID, "messages": messages}
+    try:
+        r = requests.post(url, headers=headers, data=json.dumps(payload), timeout=10)
+        if r.status_code == 200:
+            print("✅ LINE Notification Sent")
+            return True
+        else:
+            print(f"❌ LINE Error {r.status_code}: {r.text}")
+            return False
+    except Exception as e:
+        print(f"❌ LINE Connection Error: {e}")
+        return False
+
+# --- แก้ไขฟังก์ชันนี้: เพิ่ม hum และเรียงลำดับให้ตรง HTML ---
+def send_to_thingspeak(soil, temp, hum, rain, light, uv):
+    """ส่งข้อมูลไป ThingSpeak (Mapping ตามหน้าเว็บ HTML)"""
+    base_url = "https://api.thingspeak.com/update"
+    try:
+        # Mapping ให้ตรงกับกราฟหน้าเว็บ:
+        # Field 1: Soil, Field 2: Temp, Field 3: Hum
+        # Field 4: Rain, Field 5: Light, Field 6: UV
+        params = {
+            'api_key': THINGSPEAK_API_KEY,
+            'field1': soil,
+            'field2': temp,
+            'field3': hum,    # เพิ่ม hum
+            'field4': rain,
+            'field5': light,
+            'field6': uv      # ย้าย uv มา 6
+        }
+        
+        r = requests.get(base_url, params=params, timeout=10)
+        
+        if r.status_code == 200 and r.text != '0':
+            print(f"📊 ThingSpeak Updated: Entry #{r.text}")
+            return True
+        else:
+            print(f"❌ ThingSpeak Error: {r.text}")
+            return False
+            
+    except Exception as e:
+        print(f"❌ ThingSpeak Connection Error: {e}")
+        return False
+
+def analyze_image_with_ai():
+    if not AI_ENABLED: return False, None
+    try:
+        bucket = storage.bucket()
+        blob = bucket.blob("cam_latest.jpg")
+        if not blob.exists(): return False, None
+        
+        temp_path = "temp_detection.jpg"
+        blob.download_to_filename(temp_path)
+        results = model(temp_path, conf=0.5)
+        
+        pest_classes = ['bird', 'cat', 'dog', 'mouse']
+        detected_pests = []
+        for r in results:
+            for box in r.boxes:
+                class_id = int(box.cls[0])
+                class_name = model.names[class_id]
+                if class_name in pest_classes:
+                    detected_pests.append(class_name)
+        
+        img_url = None
+        if detected_pests:
+            timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            alert_blob = bucket.blob(f"alerts/pest_{timestamp}.jpg")
+            alert_blob.upload_from_filename(temp_path)
+            alert_blob.make_public()
+            img_url = alert_blob.public_url
+            print(f"🐞 Pests Detected: {detected_pests}")
+        
+        if os.path.exists(temp_path): os.remove(temp_path)
+        return len(detected_pests) > 0, img_url
+    except Exception as e:
+        print(f"❌ AI Error: {e}")
+        return False, None
+
+def get_sensor_data():
+    try:
+        ref = db.reference('/farm/latest')
+        data = ref.get()
+        return data
+    except Exception as e:
+        print(f"❌ Firebase Read Error: {e}")
+        return None
+
+def process_farm_data():
+    global last_alert_time, last_thingspeak_time, previous_alert_state
+    
+    data = get_sensor_data()
+    if not data: return
+    
+    # อ่านค่า (Default 0)
+    soil = data.get('soil', 0)
+    temp = data.get('temp', 0.0)
+    hum = data.get('hum', 0.0)    # อ่านค่า hum
+    rain = data.get('rain', 4095)
+    light = data.get('light', 0)
+    uv = data.get('uv', 0)
+    esp_alert = data.get('alertOn', False)
+    pump_on = data.get('pumpOn', False)
+    
+    # แสดงสถานะ
+    timestamp = datetime.datetime.now().strftime("%H:%M:%S")
+    print(f"\n[{timestamp}] 📡 Sensor Status")
+    print(f"  Soil: {soil} | Temp: {temp:.1f}°C | Hum: {hum:.1f}%")
+    print(f"  Rain: {rain} | Light: {light} | UV: {uv}")
+    
+    # 2. ส่ง ThingSpeak (ส่ง hum ด้วย)
+    if time.time() - last_thingspeak_time > THINGSPEAK_DELAY:
+        # เรียงลำดับ parameter ให้ตรงกับฟังก์ชันที่แก้ใหม่
+        send_to_thingspeak(soil, temp, hum, rain, light, uv)
+        last_thingspeak_time = time.time()
+    
+    # 3. AI
+    insect_found, img_url = analyze_image_with_ai()
+    
+    # 4. ตรวจสอบเงื่อนไขแจ้งเตือน
+    alerts = []
+    
+    if rain < RAIN_WET_THRESHOLD: alerts.append("🌧️ ฝนตกหนัก")
+    if uv > UV_HIGH_THRESHOLD: alerts.append(f"☀️ UV สูง ({uv})")
+    if soil > SOIL_DRY_THRESHOLD: alerts.append(f"🌵 ดินแห้ง ({soil})")
+    
+    # Temp Alert
+    if temp > TEMP_HIGH_THRESHOLD: alerts.append(f"🌡️ ร้อนจัด ({temp:.1f}°C)")
+    elif temp < TEMP_LOW_THRESHOLD and temp > 0: alerts.append(f"❄️ หนาวจัด ({temp:.1f}°C)")
+    
+    # Hum Alert (เพิ่มใหม่)
+    if hum < HUM_LOW_THRESHOLD and hum > 0: alerts.append(f"💧 อากาศแห้ง ({hum:.1f}%)")
+
+    if insect_found: alerts.append("🐞 เจอศัตรูพืช")
+    if esp_alert and not alerts: alerts.append("⚠️ แจ้งเตือนจากแปลง")
+    
+    # 5. ส่ง LINE
+    current_has_alert = len(alerts) > 0
+    time_passed = (time.time() - last_alert_time) > ALERT_DELAY
+    alert_changed = current_has_alert != previous_alert_state
+    
+    if alerts and (time_passed or alert_changed):
+        header = "🚨 แจ้งเตือน Smart Farm"
+        timestamp_str = datetime.datetime.now().strftime("%d/%m %H:%M")
+        
+        full_msg = f"{header}\n⏰ {timestamp_str}\n"
+        full_msg += "\n".join([f"• {alert}" for alert in alerts])
+        full_msg += f"\n\n📊 สถานะ:\n"
+        full_msg += f"• ปั๊มน้ำ: {'เปิด 💧' if pump_on else 'ปิด'}\n"
+        # เพิ่ม hum ในข้อความ LINE
+        full_msg += f"• ดิน: {soil} | 🌡️: {temp:.1f}°C | 💧: {hum:.1f}%"
+        
+        if send_line_push(full_msg, img_url):
+            last_alert_time = time.time()
+            previous_alert_state = current_has_alert
+    
+    if not alerts: previous_alert_state = False
+
+def main():
+    print(f"🤖 Gateway Started | Hum Check < {HUM_LOW_THRESHOLD}%")
+    while True:
+        try:
+            process_farm_data()
+        except KeyboardInterrupt:
+            print("\n🛑 Stopped")
+            break
+        except Exception as e:
+            print(f"❌ Error: {e}")
+        time.sleep(DATA_CHECK_INTERVAL)
+
+if __name__ == "__main__":
+    main()
